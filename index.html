@@ -64,7 +64,7 @@ button.warn{color:var(--red);border-color:var(--red)}
 #map{position:relative}
 #map .room{color:var(--ink);cursor:pointer;background:var(--sheet)}#map .room .bx{color:var(--ink)}
 #map .room:hover{background:color-mix(in srgb,var(--you) 12%,transparent)}
-#map .room.cur{background:var(--redbg)}#map .sv{color:var(--red);font-weight:700}#map .room.cur .bx,#map .room.cur .nm{color:var(--red)}
+#map .room.cur{background:var(--redbg)}#map .sv{color:var(--red);font-weight:700;position:relative;top:.42em;left:.1em}#map .room.cur .bx,#map .room.cur .nm{color:var(--red)}
 #map .room.sel{outline:1px dashed var(--you)}
 #empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-style:italic;pointer-events:none}
 .drawer{flex:0 0 auto;max-height:38%;display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--paper)}
@@ -1105,7 +1105,7 @@ kbd{font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radi
           else { const L = lines[dy - 1]; if (L) { c = L.t[dx - 1] || ' '; k = L.c; } }
           put(g.x0 + dx, g.y0 + dy, c, k, r.id);
         }
-        if (r.id === S.saveNode) { const t = '●save'; for (let i = 0; i < t.length; i++) put(g.x0 + g.w - 2 - t.length + i, g.y0, t[i], 'sv', r.id); }
+        if (r.id === S.saveNode) put(g.x0 + g.w - 1, g.y0 - 1, '●', 'sv', r.id);
       }
 
       const escH = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1320,6 +1320,7 @@ function panel() {
       '<li>╔══╗ ╚══╝  inside a building (brown)</li>' +
       '<li>┌──┐ └──┘  underground</li>' +
       '<li>Red room   where you are now</li>' +
+      '<li>●          red dot above a room’s corner: where you last typed save</li>' +
       '<li>W ─── E    you went W from one room and E from the other to come back</li>' +
       '<li>N ⌒ W      lines curve when the way back isn’t the opposite direction</li>' +
       '<li>U ┄┄ D     dashed blue: up / down / in / out or other moves (CLIM = climb …)</li>' +
@@ -1399,7 +1400,7 @@ async function exportPDF() {
       else doc.rect(bx, by, bw, bh, 'FD');
     }
     doc.setFillColor(C.paper);
-    for (let y = 0; y < R.rows; y++) for (let x = 0; x < R.cols; x++) if (G.cls[y][x] === 'sv') doc.rect(X(x), Y(y) + CH * 0.2, CW, CH * 0.6, 'F');
+    
     // text, in runs of the same style
     const style = (o, k) => {
       const cur = o && o === R.cur;
@@ -1423,7 +1424,7 @@ async function exportPDF() {
         const txt = G.ch[y].slice(x, j).join('').replace(/\s+$/, '');
         const [col, wt] = style(o, k);
         doc.setTextColor(col); doc.setFont('MapMono', wt);
-        doc.text(txt, X(x), Y(y) + CH * 0.78);
+        doc.text(txt, X(x) + (k === 'sv' ? CW * 0.1 : 0), Y(y) + CH * (k === 'sv' ? 0.98 : 0.78));
         x = j;
       }
     }
