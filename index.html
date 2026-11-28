@@ -642,7 +642,17 @@ kbd{font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radi
           if (arr && arr.to === prevNode) arr.to = node;
         }
       }
-      if (!S.rooms[node]) this.addRoom(node, z.objName(here), moved && S.rooms[prevNode] ? prevNode : S.cur, (!meta && !died && moved) ? (dir || '*') : null);
+      if (!S.rooms[node]) {
+        const walked = !meta && !died && moved && prevNode && S.rooms[prevNode];
+        if (walked) this.addRoom(node, z.objName(here), prevNode, dir || '*');
+        else if (!Object.keys(S.rooms).length) this.addRoom(node, z.objName(here), 0, null);
+        else {
+          // you got here without walking (dying, restoring, ...): don't pretend it's next door
+          this.addRoom(node, z.objName(here), 0, null);
+          this.placeApart(S.rooms[node]);
+          S.rooms[node].via = died ? 'after dying' : verb === 'restore' ? 'after restore' : verb === 'restart' ? 'new game' : moved ? 'after: ' + cmd.trim().toLowerCase() : '';
+        }
+      }
       const room = S.rooms[node];
       const name = z.objName(here);
       if (!room.known && name && new RegExp('(^|\\n)\\s*' + esc(name.toLowerCase()) + '\\s*(\\(|,|\\n|$)').test(text)) { room.known = true; room.name = name; }
@@ -661,7 +671,7 @@ kbd{font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radi
       }
       if (moved || !prev) S.lastArrival = moved ? S.lastArrival : null;
       S.cur = node; S.curReal = here;
-      for (const id of fresh) { if (S.items[id] && S.items[id].room == null) S.items[id].room = node; if (S.things[id] && S.things[id].room == null) S.things[id].room = node; }
+      for (const id of fresh) { if (S.items[id] && S.items[id].room == null) { const it = S.items[id]; it.room = node; it.found = node; it.foundReal = it.realRoom; it.foundInside = it.inside || null; } if (S.things[id] && S.things[id].room == null) S.things[id].room = node; }
       for (const id of dropped) if (S.items[id]) S.items[id].room = node;
       return node;
     }
@@ -686,6 +696,29 @@ kbd{font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radi
         }
         r.x = tx; r.y = ty;
       } else this.placeNear(r, src, dir);
+    }
+    // A spot below the rest of the map for a room you reached without walking.
+    placeApart(r) {
+      const others = Object.values(this.s.rooms).filter(o => o !== r);
+      const maxY = Math.max(...others.map(o => o.y)), minX = Math.min(...others.map(o => o.x));
+      for (let y = maxY + 2; ; y++) for (let x = minX; x < minX + 40; x++) if (!this.roomAt(x, y, r)) { r.x = x; r.y = y; return; }
+    }
+    // What you knew about items when you saved, so a restore can put them back.
+    snapshotKnowledge() {
+      const items = {};
+      for (const [id, it] of Object.entries(this.s.items)) items[id] = { room: it.room, realRoom: it.realRoom, taken: it.taken, inside: it.inside };
+      return { items };
+    }
+    restoreKnowledge(k) {
+      const S = this.s;
+      for (const [id, it] of Object.entries(S.items)) {
+        const sv = k && k.items && k.items[id];
+        if (sv) Object.assign(it, sv);
+        else if (it.found !== undefined) { it.room = it.found; it.realRoom = it.foundReal; it.inside = it.foundInside; it.taken = false; }
+      }
+      S.seenState = {};
+      S.curReal = 0;
+      S.log.push({ move: '↺', text: 'restored the saved game; items are back where they were' });
     }
     placeNear(r, src, dir) {
       const S = this.s;
@@ -922,6 +955,7 @@ kbd{font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radi
       for (const r of rooms) {
         const lines = wrap(lab[r.id], IN, 2).map(t => ({ t: center(t, IN), c: 'nm' }));
         if (r.virt && S.vinfo[r.id] && !S.vinfo[r.id].marks.length) lines.push({ t: center('(all alike)', IN), c: 'tk' });
+        if (r.via && !Object.values(S.edges).some(e => e.from === r.id || e.to === r.id)) lines.push({ t: center(clip('(' + r.via + ')', IN), IN), c: 'tk' });
         const here = Object.values(S.items).filter(i => i.room === r.id);
         const listed = new Set(here.filter(i => !i.taken).map(i => i.id));
         const inner = {}; // container id -> contents shown with it
@@ -1150,11 +1184,11 @@ const store = {
 };
 const KEY = 'zorkmap.session.v1', SAVEKEY = 'zorkmap.save.v1';
 const story = Uint8Array.from(atob(STORY_B64), c => c.charCodeAt(0));
-let z, map, transcript = [], history = [], hIdx = 0, lastCmd = '', tab = 'inv', selRoom = 0, fs = 12;
+let pendingKnow = null, z, map, transcript = [], history = [], hIdx = 0, lastCmd = '', tab = 'inv', selRoom = 0, fs = 12;
 
 function attachIO() {
-  z.onSave = snap => store.set(SAVEKEY, { snap, at: Date.now() });
-  z.onRestore = () => { const s = store.get(SAVEKEY); return s ? s.snap : null; };
+  z.onSave = snap => store.set(SAVEKEY, { snap, at: Date.now(), know: map.snapshotKnowledge() });
+  z.onRestore = () => { const s = store.get(SAVEKEY); if (!s) return null; pendingKnow = s.know || {}; return s.snap; };
 }
 function newGame(keepMap) {
   z = new ZMachine(story); attachIO();
@@ -1196,6 +1230,7 @@ function run(line) {
     try { z.run(); } catch (err) { append('sys', 'Interpreter error: ' + err.message); break; }
     if (z.restarted) { z.restarted = false; }
     const out = clean(z.takeOutput());
+    if (pendingKnow) { map.restoreKnowledge(pendingKnow); pendingKnow = null; }
     map.update(z, prev, mapCmd, out);
     append('out', out);
     if (z.state === 'quit') append('sys', 'The game has ended. Press “New game” to play again.');
